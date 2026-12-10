@@ -1,4 +1,6 @@
 import http from 'node:http';
+import https from 'node:https';
+import { readFile } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -6,6 +8,14 @@ import { analyze } from './agent.js';
 import { mediaType } from './cloud.js';
 import { createProvider } from './providers.js';
 import { Store } from './store.js';
+import { CardService } from './cards.js';
+import { deviceAccess } from './device-access.js';
+
+const assets = new Map([
+  ['/', ['index.html', 'text/html']], ['/style.css', ['style.css', 'text/css']],
+  ['/app.js', ['app.js', 'text/javascript']], ['/review.js', ['review.js', 'text/javascript']],
+  ['/sw.js', ['sw.js', 'text/javascript']]
+]);
 
 const limit = 24_000_000;
 const kinds = ['lecture', 'notes', 'website', 'recording', 'exam'];
@@ -54,16 +64,59 @@ async function readJson(req) {
   }
 }
 
-export function createApp(store, model) {
-  return http.createServer(async (req, res) => {
+export function createApp(store, model, access) {
+  let cardService;
+  const handler = async (req, res) => {
     function reply(status, value) {
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(value));
     }
     try {
-      if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || ''))
+      if (access) {
+        if (req.headers.host?.toLowerCase() !== access.origin.host) return reply(403, { error: 'Unbekannter Host.' });
+        if (!access.authorized(req.headers.authorization)) {
+          res.setHeader('WWW-Authenticate', 'Basic realm="Learn-App", charset="UTF-8"');
+          return reply(401, { error: 'Anmeldung erforderlich.' });
+        }
+      } else if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || ''))
         return reply(403, { error: 'Lokaler Host erforderlich.' });
       const url = new URL(req.url, 'http://localhost');
+      const asset = assets.get(url.pathname);
+      if (asset && req.method === 'GET') {
+        const bytes = await readFile(new URL('../public/' + asset[0], import.meta.url));
+        res.writeHead(200, {
+          'Content-Type': asset[1] + '; charset=utf-8', 'Cache-Control': 'no-cache',
+          'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+          'Content-Security-Policy': "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        });
+        return res.end(bytes);
+      }
+      if (url.pathname === '/courses') {
+        if (req.method === 'GET') return reply(200, store.courses());
+        if (req.method !== 'POST') return reply(405, { error: 'Methode nicht erlaubt.' });
+        if (req.headers['x-learn-app'] !== '1') return reply(403, { error: 'X-Learn-App erforderlich.' });
+        const body = await readJson(req);
+        if (typeof body?.course !== 'string' || !/^[a-z0-9_-]{1,80}$/.test(body.course))
+          return reply(400, { error: 'Kurskennung ungültig.' });
+        store.addCourse(body.course);
+        return reply(201, { course: body.course });
+      }
+      const review = /^\/courses\/([a-z0-9_-]{1,80})\/(cards(?:\/status)?|reviews)$/.exec(url.pathname);
+      if (review) {
+        const [, course, route] = review;
+        if (route === 'cards/status' && req.method === 'GET') return reply(200, store.cardState(course));
+        cardService ??= new CardService(store, model);
+        if (route === 'cards' && req.method === 'GET') return reply(200, cardService.list(course));
+        if (req.method !== 'POST' || route === 'cards/status') return reply(405, { error: 'Methode nicht erlaubt.' });
+        if (req.headers['x-learn-app'] !== '1') return reply(403, { error: 'X-Learn-App erforderlich.' });
+        if (route === 'reviews') return reply(200, cardService.rate(course, await readJson(req)));
+        if (store.cardState(course).status === 'running') return reply(409, { error: 'Karten werden bereits erstellt.' });
+        if (!store.overview(course)) return reply(409, { error: 'Zuerst den Kurs analysieren.' });
+        store.cardProgress(course, 'running');
+        void cardService.generate(course).then(() => store.cardProgress(course, 'complete'))
+          .catch(error => store.cardProgress(course, 'failed', error.message));
+        return reply(202, { status: 'accepted' });
+      }
       const download = /^\/courses\/([a-z0-9_-]{1,80})\/sources\/(\d+)$/.exec(url.pathname);
       if (download && req.method === 'GET') {
         const source = store.sources(download[1]).find(item => item.id === Number(download[2]));
@@ -137,18 +190,22 @@ export function createApp(store, model) {
         .then(result => store.publish(course, result))
         .catch(error => store.progress(course, 'failed', error.message));
       return reply(202, { status: 'accepted' });
-    } catch {
+    } catch (error) {
+      if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500)
+        return reply(error.status, { error: error.message });
       return reply(500, { error: 'Anfrage konnte nicht verarbeitet werden.' });
     }
-  });
+  };
+  return access ? https.createServer(access.tls, handler) : http.createServer(handler);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = process.env.LEARN_DATA_DIR || '.learn-app';
   mkdirSync(dir, { recursive: true });
-  const port = Number(process.env.PORT || 3000);
+  const access = deviceAccess(process.env);
+  const port = access ? Number(access.origin.port || 443) : Number(process.env.PORT || 3000);
   const model = createProvider();
-  createApp(new Store(join(dir, 'courses.sqlite')), model).listen(port, '127.0.0.1', () => {
-    console.log('Learn-App API auf http://127.0.0.1:' + port);
+  createApp(new Store(join(dir, 'courses.sqlite')), model, access).listen(port, access?.bind || '127.0.0.1', () => {
+    console.log('Learn-App auf ' + (access?.origin.origin || 'http://127.0.0.1:' + port));
   });
 }

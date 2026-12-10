@@ -28,6 +28,9 @@ export class Store {
     this.db.exec(`
       PRAGMA busy_timeout=5000;
       PRAGMA journal_mode=WAL;
+      CREATE TABLE IF NOT EXISTS courses (slug TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS card_jobs (course TEXT PRIMARY KEY, status TEXT, detail TEXT);
+      UPDATE card_jobs SET status='failed', detail='Server wurde neu gestartet.' WHERE status='running';
       CREATE TABLE IF NOT EXISTS sources (
         id INTEGER PRIMARY KEY, course TEXT, lecture TEXT, kind TEXT, name TEXT, hash TEXT, bytes BLOB,
         UNIQUE(course, lecture, kind, name, hash)
@@ -84,6 +87,18 @@ export class Store {
   }
   sources(course) {
     return this.db.prepare('SELECT id, lecture, kind, name FROM sources WHERE course=? ORDER BY id').all(course);
+  }
+  courses() {
+    return this.db.prepare('SELECT slug FROM courses UNION SELECT course FROM sources ORDER BY 1').all().map(row => row.slug);
+  }
+  addCourse(course) {
+    this.db.prepare('INSERT OR IGNORE INTO courses(slug) VALUES(?)').run(course);
+  }
+  cardState(course) {
+    return this.db.prepare('SELECT status,detail FROM card_jobs WHERE course=?').get(course) || { status: 'idle', detail: '' };
+  }
+  cardProgress(course, status, detail = '') {
+    this.db.prepare('INSERT OR REPLACE INTO card_jobs VALUES(?,?,?)').run(course, status, detail);
   }
   bytes(id) {
     return this.db.prepare('SELECT bytes FROM sources WHERE id=?').get(id).bytes;

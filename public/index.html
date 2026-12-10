@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f6f1">
+  <title>Learn App</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Zum Inhalt</a>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Learn App</div>
+    <span id="connection" class="connection" role="status" hidden></span>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" aria-label="Kursauswahl">
+      <label class="field" for="courses">Meine Kurse</label>
+      <select id="courses" aria-label="Kurs auswählen" disabled><option>Kurse werden geladen …</option></select>
+      <details id="new-course">
+        <summary>Neuer Kurs</summary>
+        <form id="course-form" class="stack">
+          <label class="field">Kursname<input name="name" maxlength="80" required placeholder="z. B. Statistik"></label>
+          <button type="submit">Kurs anlegen</button>
+          <p id="course-message" class="form-message" role="status" hidden></p>
+        </form>
+      </details>
+      <nav id="course-nav" aria-label="Kursbereiche" hidden>
+        <a data-view="material">Material</a>
+        <a data-view="overview">Übersicht</a>
+        <a data-view="proposals">Vorschläge<span id="proposal-count" class="count" hidden></span></a>
+        <a data-view="review">Lernkarten</a>
+      </nav>
+    </aside>
+    <main id="main" tabindex="-1">
+      <p id="notice" class="notice" role="status" hidden></p>
+      <div id="view"><h1>Kurse werden geladen …</h1></div>
+    </main>
+  </div>
+  <dialog id="editor" aria-labelledby="editor-heading"></dialog>
+  <noscript>Aktiviere JavaScript, um Learn App zu verwenden.</noscript>
+</body>
+</html>
