@@ -2,6 +2,8 @@
 
 A study app that students across disciplines can use semester after semester to understand their course materials and prepare for exams.
 
+The [implementation plan](PLAN.md) describes the five milestones and the acceptance checks for each.
+
 - **Course materials** — Collect lecture scripts, slides, photos of handwritten notes, recommended websites, audio or voice memos, and past exams.
 - **Course-wide analysis** — Read the materials together, identify important concepts, and decide the appropriate depth before generating cards. Use past exams as examples of how understanding is tested across years.
 - **Keyphrase overview** — Study the whole course topic by topic. Give each keyphrase a short explanation, connect related concepts, and allow edits before and after card generation.
@@ -43,7 +45,20 @@ Invoke-RestMethod -Uri "$courseApi/overview" | ConvertTo-Json -Depth 12
 ```
 
 - **Import** — Upload one file per request, up to 24 MB. Supported inputs include PDF, PowerPoint, JPEG, PNG, WebP, MP3, M4A, WAV, WebM, and saved HTML, Markdown or plain text. Supply a lecture label and a source kind from `lecture`, `notes`, `website`, `recording` or `exam`. URL-encode query values. Use a PDF export for slides where embedded diagrams matter. [OpenAI file-input guide](https://developers.openai.com/api/docs/guides/file-inputs)
-- **Analyze** — Start a run after uploading materials. Poll its status for the current stage or failure detail. Each run captures the course sources available at its start. Run it again after adding a lecture. Completed source extractions are reused, and a successful run replaces the published overview atomically.
+- **Analyze** — Start a run after uploading materials. Poll its status for the current stage or failure detail. The first run builds the course overview. Later runs compare newly added sources with the published knowledge, including student edits. Switching providers applies the new provider to incoming sources. Changes from each successful run publish together.
 - **Inspect** — Fetch `GET /courses/{course}/sources` for the inventory and append `/{id}` to download an original. In the overview, follow a concept’s `evidenceIds` to the findings and their `sourceId`. Locations are model-reported. A failed run leaves the previous overview available.
 - **Configure** — Override the selected provider’s model with `LEARN_MODEL`. Clear this override when switching providers or set it to a model available from the new provider. `LEARN_AUDIO_MODEL` selects the OpenAI transcription model. Extraction caches are specific to provider and model.
-- **Storage and limits** — Run one server process per data directory. Uploaded files, extractions and overviews live in SQLite under `.learn-app/` (override with `LEARN_DATA_DIR`). Each source, the compact course index, and each individual topic must fit their respective model requests. Split very long files before import. This milestone provides the analysis API; editing, flashcards and device sync are planned.
+- **Storage and limits** — Run one server process per data directory. Uploaded files, extractions, course knowledge and revision history live in SQLite under `.learn-app/` (override with `LEARN_DATA_DIR`). Source material and course context must fit their respective model requests. Split very long files before import.
+
+### Edit and review course knowledge
+
+Read `GET /courses/{course}/overview` to find the concept's stable `id`, current `revision` and evidence references. A concept keeps its ID when its keyphrase or topic changes. Use `X-Learn-App: 1` for writes and send JSON with `Content-Type: application/json`.
+
+| Action | Endpoint under `/courses/{course}` | Request |
+|---|---|---|
+| Read concept history | `GET /concepts/{id}/history` | Course-scoped concept ID |
+| Edit a concept | `PATCH /concepts/{id}` | `{"baseRevision":1,"patch":{"topic":"Statistik","explanation":"Bei geordneten Messwerten liegt der Median in der Mitte."}}` |
+| Review pending changes | `GET /proposals` | Lists proposed changes and their evidence |
+| Accept or dismiss | `POST /proposals/{id}` | `{"decision":"accept","baseRevision":2}` or `{"decision":"dismiss","baseRevision":2}` |
+
+Use the revision you actually reviewed. If a write returns HTTP 409, fetch the current concept and proposal before deciding. To resolve an outdated suggestion manually, edit the current concept and dismiss the old suggestion.
