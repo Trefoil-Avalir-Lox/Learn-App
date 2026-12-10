@@ -9,6 +9,50 @@ import { Store } from './store.js';
 
 const limit = 24_000_000;
 const kinds = ['lecture', 'notes', 'website', 'recording', 'exam'];
+const jsonLimit = 64_000;
+const editableFields = new Set(['topic', 'keyphrase', 'explanation', 'depth', 'supplementaryContext']);
+const depths = ['Grundlage', 'Vertiefung', 'Anwendung'];
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isRevision(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+function isPatch(patch) {
+  if (!isObject(patch)) return false;
+  const entries = Object.entries(patch);
+  return entries.length > 0 && entries.every(([field, value]) => {
+    if (!editableFields.has(field) || typeof value !== 'string') return false;
+    if (field === 'depth') return depths.includes(value);
+    return field === 'supplementaryContext' || value.trim().length > 0;
+  });
+}
+
+function badRequest(message, status = 400) {
+  return Object.assign(new Error(message), { status });
+}
+
+async function readJson(req) {
+  if (Number(req.headers['content-length']) > jsonLimit) throw badRequest('Maximal 64 kB pro JSON-Anfrage.', 413);
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > jsonLimit) {
+      req.resume();
+      throw badRequest('Maximal 64 kB pro JSON-Anfrage.', 413);
+    }
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw badRequest('Ungültiger JSON-Inhalt.');
+  }
+}
 
 export function createApp(store, model) {
   return http.createServer(async (req, res) => {
@@ -30,6 +74,32 @@ export function createApp(store, model) {
           'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'
         });
         return res.end(store.bytes(source.id));
+      }
+      const knowledge = /^\/courses\/([a-z0-9_-]{1,80})\/(concepts|proposals)(?:\/([a-z0-9_-]{1,80}))?(\/history)?$/.exec(url.pathname);
+      if (knowledge) {
+        const [, course, resource, id, history] = knowledge;
+        if ((resource === 'concepts' && !id) || (resource === 'proposals' && history))
+          return reply(404, { error: 'Unbekannter Endpunkt.' });
+        const method = history || !id ? 'GET' : resource === 'concepts' ? 'PATCH' : 'POST';
+        if (req.method !== method) return reply(405, { error: 'Methode nicht erlaubt.' });
+        try {
+          if (method === 'GET') return reply(200, history ? store.history(course, id) : store.proposals(course));
+          if (req.headers['x-learn-app'] !== '1') return reply(403, { error: 'X-Learn-App erforderlich.' });
+          const body = await readJson(req);
+          if (!isObject(body) || !isRevision(body.baseRevision) || Object.keys(body).length !== 2)
+            return reply(400, { error: 'Ungültige Anfrage oder Basisrevision.' });
+          if (resource === 'concepts') {
+            if (!isPatch(body.patch)) return reply(400, { error: 'Ungültige Konzeptänderung.' });
+            return reply(200, store.edit(course, id, body.baseRevision, body.patch));
+          }
+          if (!['accept', 'dismiss'].includes(body.decision))
+            return reply(400, { error: 'Ungültige Entscheidung.' });
+          return reply(200, store.resolve(course, id, body.decision, body.baseRevision));
+        } catch (error) {
+          if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500)
+            return reply(error.status, { error: error.message });
+          throw error;
+        }
       }
       const match = /^\/courses\/([a-z0-9_-]{1,80})\/(sources|analysis|overview)$/.exec(url.pathname);
       if (!match) return reply(404, { error: 'Unbekannter Endpunkt.' });
