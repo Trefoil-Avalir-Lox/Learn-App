@@ -1,6 +1,6 @@
 # Learn-App implementation plan
 
-The first delivery covers steps 1–3 through the local HTTP API. Steps 4–5 describe the follow-on work. Use synthetic German and English lectures for acceptance tests so development can proceed before real course materials arrive.
+Steps 1–3 provide the local knowledge API. Steps 4–5 add linked cards, a laptop study workspace and offline phone review. Acceptance tests use synthetic German and English materials. The first real course will be used to evaluate German explanations, source quality and card depth.
 
 ## 1. Persistent course knowledge
 
@@ -30,4 +30,5 @@ The first delivery covers steps 1–3 through the local HTTP API. Steps 4–5 de
 
 - Build a laptop workflow for uploading lecture materials, tracking analysis, reviewing cited explanations, resolving proposals and generating cards. Surface source and model errors with recovery actions.
 - Add phone review for synced topics. Cache a versioned copy of explanations and cards, queue review events locally with unique IDs, and reconcile revisions and events on reconnect.
-- **Acceptance** — Trace a card to its slide on the laptop, review the synced card offline on the phone, then reconnect twice. The rating appears once. Define account access and sync hosting before connecting devices across networks.
+- **Device access** — A single student’s laptop hosts the shared course database. For other devices, enable the password-protected HTTPS listener on a private network and use a certificate trusted by both devices.
+- **Acceptance** — Trace a card to its original source, review the synced card offline on the phone, then reconnect twice. The rating appears once.
