@@ -7,10 +7,14 @@
   },
   "scripts": {
     "start": "node backend/server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:browser": "node scripts/check-study-browser.js"
   },
   "dependencies": {
     "fast-xml-parser": "^5.12.1",
     "yauzl": "^3.4.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2"
   }
 }
