@@ -1,0 +1,49 @@
+# Learn-App
+
+A study app that students across disciplines can use semester after semester to understand their course materials and prepare for exams.
+
+- **Course materials** — Collect lecture scripts, slides, photos of handwritten notes, recommended websites, audio or voice memos, and past exams.
+- **Course-wide analysis** — Read the materials together, identify important concepts, and decide the appropriate depth before generating cards. Use past exams as examples of how understanding is tested across years.
+- **Keyphrase overview** — Study the whole course topic by topic. Give each keyphrase a short explanation, connect related concepts, and allow edits before and after card generation.
+- **Missing context** — Add explanations or references where the written material skips a step. Distinguish supplementary context from what the course materials establish.
+- **Linked flashcards** — Link each card to its underlying concept. Split complex topics into quick questions covering the main idea, relevant details, and how the concept applies.
+- **Answer formats** — Accept keywords for definitions and abbreviations. Let students explain concepts mentally, in writing, or aloud. Match prompts to the skill by asking students to order steps, apply a rule to a new example, or interpret a graph.
+- **Self-directed review** — Choose a topic, go through its cards in order or shuffle them, and revisit difficult questions more often.
+- **Review ratings** — After revealing the answer, choose *Again* if you missed an essential point, *Hard* if you recalled the essentials with effort, or *Got it* if they came readily. Revisit missed cards first.
+- **Independent lectures** — Add a lecture without rebuilding other lectures’ cards or resetting their progress. Connect shared concepts through the course overview.
+- **Card revisions** — Keep progress if the previous answer would still earn full credit. Treat a revised card as new if it requires different knowledge. Give a separate idea from a later lecture its own card and link it to the relevant topic.
+- **Laptop and phone** — Prioritize laptop use, with phone review and offline access to synced study material as desired capabilities.
+
+## Course analysis backend
+
+The local HTTP API accepts German and English materials and produces a German study overview. Each finding keeps its source, lecture and reported location. The agent groups findings across lectures, writes explanations by topic, and records supplementary context separately. It checks that every extracted finding is represented and every cited ID exists. Reading quality, factual accuracy and the reported page or slide still need human review.
+
+### Run locally
+
+Use Node.js 24 or newer and install dependencies with `npm ci`. Choose a provider in the server environment, set its API key, then run `npm start`. For example, set `$env:LEARN_PROVIDER = 'anthropic'` in PowerShell to use Claude. The API listens on `127.0.0.1:3000`. Run `npm test` for the offline harness tests.
+
+| `LEARN_PROVIDER` | Server API key | Default analysis model | Course material handling |
+|---|---|---|---|
+| `openai` (default) | `OPENAI_API_KEY` | `gpt-4.1` | Native document input and separate audio transcription |
+| `anthropic` | `ANTHROPIC_API_KEY` | `claude-sonnet-5-5` | PDF, images, text and locally extracted PPTX slide text. Supply transcripts for recordings. |
+| `google` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `gemini-3.8-flash` | PDF, images, text, inline audio and locally extracted PPTX slide text |
+
+Restart the server after changing providers. Each run uses the selected provider for the entire course. For Claude or Gemini, export legacy PPT files as PPTX or PDF before upload. For an existing course containing raw recordings, use Google or OpenAI to analyze the full source inventory.
+
+### Try one course from PowerShell
+
+```powershell
+$courseApi = 'http://127.0.0.1:3000/courses/beispiel'
+$headers = @{ 'X-Learn-App' = '1' }
+Invoke-RestMethod -Method Post -Headers $headers -Uri "$courseApi/sources?lecture=Einfuehrung&kind=lecture&name=skript.pdf" -InFile .\skript.pdf -ContentType 'application/octet-stream'
+Invoke-RestMethod -Method Post -Headers $headers -Uri "$courseApi/analysis"
+Invoke-RestMethod -Uri "$courseApi/analysis"
+# Once status is complete
+Invoke-RestMethod -Uri "$courseApi/overview" | ConvertTo-Json -Depth 12
+```
+
+- **Import** — Upload one file per request, up to 24 MB. Supported inputs include PDF, PowerPoint, JPEG, PNG, WebP, MP3, M4A, WAV, WebM, and saved HTML, Markdown or plain text. Supply a lecture label and a source kind from `lecture`, `notes`, `website`, `recording` or `exam`. URL-encode query values. Use a PDF export for slides where embedded diagrams matter. [OpenAI file-input guide](https://developers.openai.com/api/docs/guides/file-inputs)
+- **Analyze** — Start a run after uploading materials. Poll its status for the current stage or failure detail. Each run captures the course sources available at its start. Run it again after adding a lecture. Completed source extractions are reused, and a successful run replaces the published overview atomically.
+- **Inspect** — Fetch `GET /courses/{course}/sources` for the inventory and append `/{id}` to download an original. In the overview, follow a concept’s `evidenceIds` to the findings and their `sourceId`. Locations are model-reported. A failed run leaves the previous overview available.
+- **Configure** — Override the selected provider’s model with `LEARN_MODEL`. Clear this override when switching providers or set it to a model available from the new provider. `LEARN_AUDIO_MODEL` selects the OpenAI transcription model. Extraction caches are specific to provider and model.
+- **Storage and limits** — Run one server process per data directory. Uploaded files, extractions and overviews live in SQLite under `.learn-app/` (override with `LEARN_DATA_DIR`). Each source, the compact course index, and each individual topic must fit their respective model requests. Split very long files before import. This milestone provides the analysis API; editing, flashcards and device sync are planned.
